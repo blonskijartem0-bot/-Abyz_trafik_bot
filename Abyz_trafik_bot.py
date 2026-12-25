@@ -3,14 +3,49 @@ from decimal import Decimal
 from pathlib import Path
 from html import escape
 from dotenv import load_dotenv
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton
+from telegram import Bot, Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton
 from telegram.constants import ChatMemberStatus
 from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, ChatMemberHandler, ContextTypes, filters
 from database import Database
 
+# Широкий банер надсилається перед кожним текстовим повідомленням бота.
+BANNER_PATH = BASE / 'agrotim_banner.jpg'
+_original_send_message = Bot.send_message
+_original_send_photo = Bot.send_photo
+_original_edit_message_text = Bot.edit_message_text
+
+async def _send_message_with_banner(self, chat_id, text, *args, **kwargs):
+    if BANNER_PATH.is_file():
+        try:
+            photo_kwargs = {}
+            # Якщо бот працює у форумній темі, банер надсилається в ту саму тему.
+            if kwargs.get('message_thread_id') is not None:
+                photo_kwargs['message_thread_id'] = kwargs['message_thread_id']
+            with BANNER_PATH.open('rb') as banner_file:
+                await _original_send_photo(self, chat_id=chat_id, photo=banner_file, **photo_kwargs)
+        except Exception:
+            # Помилка з банером не повинна блокувати основне повідомлення.
+            log.exception('Не вдалося надіслати банер; надсилаю текст без нього')
+    return await _original_send_message(self, chat_id, text, *args, **kwargs)
+
+async def _edit_message_text_with_banner(self, text, *args, **kwargs):
+    chat_id = kwargs.get('chat_id')
+    if chat_id is None and args:
+        chat_id = args[0]
+    if chat_id is not None and BANNER_PATH.is_file():
+        try:
+            with BANNER_PATH.open('rb') as banner_file:
+                await _original_send_photo(self, chat_id=chat_id, photo=banner_file)
+        except Exception:
+            log.exception('Не вдалося надіслати банер перед редагуванням повідомлення')
+    return await _original_edit_message_text(self, text, *args, **kwargs)
+
+Bot.send_message = _send_message_with_banner
+Bot.edit_message_text = _edit_message_text_with_banner
+
 BASE=Path(__file__).resolve().parent; load_dotenv(BASE/'.env')
 # Токен навмисно не записаний у коді. Задай BOT_TOKEN у .env / Railway Variables.
-BOT_TOKEN=os.getenv('BOT_TOKEN','9196947584:AAFqoYKSFdgMur0XjgIRksq-uaZij2sD-ck').strip()
+BOT_TOKEN=os.getenv('BOT_TOKEN','').strip()
 ADMIN_ID=int(os.getenv('ADMIN_ID','1453927562'))
 MODERATION_CHANNEL_ID=int(os.getenv('MODERATION_CHANNEL_ID','-1005909601539'))
 PAYOUT_CHANNEL_ID=int(os.getenv('PAYOUT_CHANNEL_ID','-1002369774463') or '0')
