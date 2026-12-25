@@ -9,6 +9,10 @@ from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQu
 from database import Database
 
 # Широкий банер надсилається перед кожним текстовим повідомленням бота.
+from pathlib import Path
+
+# Широкий банер надсилається перед кожним текстовим повідомленням бота.
+BASE = Path(__file__).resolve().parent
 BANNER_PATH = BASE / 'agrotim_banner.jpg'
 _original_send_message = Bot.send_message
 _original_send_photo = Bot.send_photo
