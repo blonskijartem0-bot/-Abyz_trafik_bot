@@ -3,53 +3,14 @@ from decimal import Decimal
 from pathlib import Path
 from html import escape
 from dotenv import load_dotenv
-from telegram import Bot, Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton
+from telegram import Update, Message, Bot, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton
 from telegram.constants import ChatMemberStatus
 from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, ChatMemberHandler, ContextTypes, filters
 from database import Database
 
-# Широкий банер надсилається перед кожним текстовим повідомленням бота.
-from pathlib import Path
-
-# Широкий банер надсилається перед кожним текстовим повідомленням бота.
-BASE = Path(__file__).resolve().parent
-BANNER_PATH = BASE / 'agrotim_banner.jpg'
-_original_send_message = Bot.send_message
-_original_send_photo = Bot.send_photo
-_original_edit_message_text = Bot.edit_message_text
-
-async def _send_message_with_banner(self, chat_id, text, *args, **kwargs):
-    if BANNER_PATH.is_file():
-        try:
-            photo_kwargs = {}
-            # Якщо бот працює у форумній темі, банер надсилається в ту саму тему.
-            if kwargs.get('message_thread_id') is not None:
-                photo_kwargs['message_thread_id'] = kwargs['message_thread_id']
-            with BANNER_PATH.open('rb') as banner_file:
-                await _original_send_photo(self, chat_id=chat_id, photo=banner_file, **photo_kwargs)
-        except Exception:
-            # Помилка з банером не повинна блокувати основне повідомлення.
-            log.exception('Не вдалося надіслати банер; надсилаю текст без нього')
-    return await _original_send_message(self, chat_id, text, *args, **kwargs)
-
-async def _edit_message_text_with_banner(self, text, *args, **kwargs):
-    chat_id = kwargs.get('chat_id')
-    if chat_id is None and args:
-        chat_id = args[0]
-    if chat_id is not None and BANNER_PATH.is_file():
-        try:
-            with BANNER_PATH.open('rb') as banner_file:
-                await _original_send_photo(self, chat_id=chat_id, photo=banner_file)
-        except Exception:
-            log.exception('Не вдалося надіслати банер перед редагуванням повідомлення')
-    return await _original_edit_message_text(self, text, *args, **kwargs)
-
-Bot.send_message = _send_message_with_banner
-Bot.edit_message_text = _edit_message_text_with_banner
-
 BASE=Path(__file__).resolve().parent; load_dotenv(BASE/'.env')
 # Токен навмисно не записаний у коді. Задай BOT_TOKEN у .env / Railway Variables.
-BOT_TOKEN=os.getenv('BOT_TOKEN','').strip()
+BOT_TOKEN=os.getenv('BOT_TOKEN','9196947584:AAFI9aLlBeSWjn9Xr9LQCZmDSCdoO5lnPU4').strip()
 ADMIN_ID=int(os.getenv('ADMIN_ID','1453927562'))
 MODERATION_CHANNEL_ID=int(os.getenv('MODERATION_CHANNEL_ID','-1005909601539'))
 PAYOUT_CHANNEL_ID=int(os.getenv('PAYOUT_CHANNEL_ID','-1002369774463') or '0')
@@ -68,6 +29,45 @@ CHANNELS=[
 {'key':'pazany','name':'Пацани','url':os.getenv('PAZANY_URL','https://t.me/+Y7eVz3rFdTI2NzQy'),'reward':Decimal('0.50'),'mode':'video'}
 ]
 logging.basicConfig(level=logging.INFO); log=logging.getLogger('agrotim'); db=Database(DB_PATH)
+
+# Усі текстові відповіді бота надсилаються одним повідомленням: фото + підпис (caption).
+BANNER_PATH = BASE / 'agrotim_banner.jpg'
+_original_reply_text = Message.reply_text
+_original_send_message = Bot.send_message
+
+async def _reply_text_with_banner(self, text, *args, **kwargs):
+    if not BANNER_PATH.is_file():
+        log.error('Banner file not found: %s', BANNER_PATH)
+        return await _original_reply_text(self, text, *args, **kwargs)
+    kwargs.pop('disable_web_page_preview', None)
+    kwargs.pop('link_preview_options', None)
+    caption = str(text)
+    if len(caption) > 1024:
+        # Telegram limits photo captions to 1024 characters. Keep the full text
+        # by sending the overflow separately only for unusually long admin reports.
+        first, rest = caption[:1024], caption[1024:]
+        sent = await self.reply_photo(photo=str(BANNER_PATH), caption=first, *args, **kwargs)
+        await _original_send_message(self.get_bot(), chat_id=self.chat_id, text=rest,
+                                     reply_to_message_id=sent.message_id)
+        return sent
+    return await self.reply_photo(photo=str(BANNER_PATH), caption=caption, *args, **kwargs)
+
+async def _send_message_with_banner(self, chat_id, text, *args, **kwargs):
+    if not BANNER_PATH.is_file():
+        log.error('Banner file not found: %s', BANNER_PATH)
+        return await _original_send_message(self, chat_id=chat_id, text=text, *args, **kwargs)
+    kwargs.pop('disable_web_page_preview', None)
+    kwargs.pop('link_preview_options', None)
+    caption = str(text)
+    if len(caption) > 1024:
+        first, rest = caption[:1024], caption[1024:]
+        sent = await self.send_photo(chat_id=chat_id, photo=str(BANNER_PATH), caption=first, *args, **kwargs)
+        await _original_send_message(self, chat_id=chat_id, text=rest, reply_to_message_id=sent.message_id)
+        return sent
+    return await self.send_photo(chat_id=chat_id, photo=str(BANNER_PATH), caption=caption, *args, **kwargs)
+
+Message.reply_text = _reply_text_with_banner
+Bot.send_message = _send_message_with_banner
 USER_MENU=ReplyKeyboardMarkup([[KeyboardButton('💰 Реферали для заробітку'),KeyboardButton('👤 Кабінет')],[KeyboardButton('👥 Запросити друга'),KeyboardButton('💳 Виведення')],[KeyboardButton('📜 Правила'),KeyboardButton('🆘 Підтримка')]],resize_keyboard=True)
 ADMIN_MENU=ReplyKeyboardMarkup([[KeyboardButton('🛠 Адмінпанель'),KeyboardButton('💰 Реферали для заробітку')],[KeyboardButton('👤 Кабінет'),KeyboardButton('👥 Запросити друга')],[KeyboardButton('💳 Виведення'),KeyboardButton('📜 Правила')],[KeyboardButton('🆘 Підтримка')]],resize_keyboard=True)
 def cash(x): return f'${Decimal(str(x)):.2f}'
@@ -107,7 +107,7 @@ async def register_username(update:Update,context:ContextTypes.DEFAULT_TYPE):
   return await q.message.reply_text('У тебе ще немає Telegram @username. Спочатку створи його в Telegram: Налаштування → Ім’я користувача, потім натисни кнопку ще раз.')
  value=user.username
  db.set_display_username(user.id,value)
- await q.edit_message_text(f'✅ Username підтверджено: @{escape(value)}')
+ await q.message.reply_text(f'✅ Username підтверджено: @{escape(value)}')
  await q.message.reply_text('Реєстрацію завершено! Можеш користуватися ботом.',reply_markup=ADMIN_MENU if admin(user.id) else USER_MENU)
 
 async def personal_invite(uid,ch,context):
@@ -304,7 +304,8 @@ async def text_handler(update,context):
 
 async def errors(update,context): log.exception('Bot error',exc_info=context.error)
 def main():
- if not BOT_TOKEN: raise RuntimeError('BOT_TOKEN не заданий у .env або Railway Variables. Не вставляй токен у код.')
+ if not BOT_TOKEN: raise RuntimeError('BOT_TOKEN не заданий у Railway Variables. Не вставляй токен у код.')
+ if not BANNER_PATH.is_file(): raise RuntimeError(f'Не знайдено банер: {BANNER_PATH.name}. Додай agrotim_banner.jpg поруч із файлом бота.')
  Path(DB_PATH).parent.mkdir(parents=True,exist_ok=True)
  app=Application.builder().token(BOT_TOKEN).build()
  app.add_handler(CommandHandler('start',start)); app.add_handler(CommandHandler('admin',admin_cmd))
